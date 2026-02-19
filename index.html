@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>시각장애인 보행 보조 시스템</title>
+    <script src="https://cdn.jsdelivr.net/npm/inferencejs@latest"></script>
+    <style>
+        body { margin: 0; text-align: center; font-family: 'Malgun Gothic', sans-serif; background: #111; color: white; overflow: hidden; }
+        #container { position: relative; width: 100vw; height: 100vh; display: flex; flex-direction: column; }
+        video { width: 100%; height: 70%; object-fit: cover; background: #000; }
+        #info { height: 30%; display: flex; align-items: center; justify-content: center; font-size: 1.6rem; font-weight: bold; padding: 20px; background: #222; border-top: 4px solid #444; word-break: keep-all; }
+    </style>
+</head>
+<body>
+    <div id="container">
+        <video id="video" autoplay muted playsinline></video>
+        <div id="info">AI 엔진을 로드하고 있습니다...</div>
+    </div>
+
+    <script>
+        const video = document.getElementById('video');
+        const infoDiv = document.getElementById('info');
+        let lastMsg = "";
+
+        // 1. 카메라 설정
+        navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } })
+            .then(stream => { video.srcObject = stream; })
+            .catch(err => { infoDiv.innerText = "카메라를 켤 수 없습니다."; });
+
+        // 2. Roboflow 최신 로드 방식
+        const p = new inferencejs.InferenceEngine();
+        
+        // p.load를 사용하여 모델을 먼저 불러옵니다.
+        p.load({
+            model: "crosswalk-8i2qf",   // 예: "crosswalk-detection-mvy97"
+            version: "1",    // 예: "1"
+            apiKey: "fHg2BmQfniF5OgYNTstt"
+        }).then(model => {
+            infoDiv.innerText = "준비 완료! 전방을 비춰주세요.";
+            speak("시스템이 준비되었습니다.");
+
+            // 실시간 감지 루프 시작
+            setInterval(() => {
+                model.detect(video).then(predictions => {
+                    handlePredictions(predictions);
+                });
+            }, 200); // 0.2초마다 감지 (부하 방지)
+        }).catch(err => {
+            console.error(err);
+            infoDiv.innerText = "모델 로드 실패: " + err.message;
+        });
+
+        // 3. 인식 및 안내 로직 함수
+        function handlePredictions(predictions) {
+            let crosswalk = null;
+            let isGreen = false;
+            let isRed = false;
+
+            predictions.forEach(pred => {
+                // confidence가 0.4 이상인 것만 처리
+                if (pred.confidence < 0.4) return;
+
+                const label = pred.class.toLowerCase();
+
+                // 키워드 기반 매칭 (외부 모델 대응)
+                if (label.includes("crosswalk") || label.includes("pedestrian") || label.includes("crossing")) {
+                    crosswalk = pred;
+                }
+                if (label.includes("green") || label.includes("go") || label === "g") {
+                    isGreen = true;
+                }
+                if (label.includes("red") || label.includes("stop") || label === "r") {
+                    isRed = true;
+                }
+            });
+
+            let currentMsg = "";
+
+            if (isRed) {
+                currentMsg = "빨간불입니다. 정지하세요.";
+            } 
+            else if (isGreen) {
+                if (crosswalk) {
+                    const y_min = crosswalk.y - (crosswalk.height / 2);
+                    // 거리 판정 기준값 (테스트 후 조정 가능)
+                    if (y_min > 700) currentMsg = "도착했습니다. 보도로 올라가세요.";
+                    else if (y_min > 550) currentMsg = "2미터 남았습니다.";
+                    else if (y_min > 400) currentMsg = "5미터 남았습니다.";
+                    else currentMsg = "초록불입니다. 직진하세요.";
+                } else {
+                    currentMsg = "초록불입니다. 횡단보도를 탐색 중입니다.";
+                }
+            } 
+            else if (crosswalk) {
+                currentMsg = "횡단보도 감지. 신호를 확인해 주세요.";
+            } 
+            else {
+                currentMsg = "보행 경로 탐색 중...";
+            }
+
+            // 메시지 업데이트 및 음성 출력
+            if (currentMsg !== "" && currentMsg !== lastMsg) {
+                infoDiv.innerText = currentMsg;
+                speak(currentMsg);
+                lastMsg = currentMsg;
+            }
+        }
+
+        // 4. 음성 안내 함수
+        function speak(text) {
+            window.speechSynthesis.cancel();
+            const utterance = new SpeechSynthesisUtterance(text);
+            utterance.lang = 'ko-KR';
+            utterance.rate = 1.1;
+            window.speechSynthesis.speak(utterance);
+        }
+    </script>
+</body>
+</html>
